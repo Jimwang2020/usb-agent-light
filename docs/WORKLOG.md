@@ -1,5 +1,10 @@
 # Worklog
 
+## 2026-12-30 · 个人家庭文档站分区上线
+
+- 个人家庭文档站 `/usb-agent-light/` 完整分区（概览、发布注记、工作日志）连同顶部菜单、首页卡片与日志索引已随 `deploy.sh --snapshot` 发布上线，家 NAS 8095 与公网版 8099 均已更新并抽查通过。
+- 快照时间戳随 docs 提交入库并推送四远端；后续仅 GitHub 平台侧最新 main 的 macOS 3.10 CI 组曾两次排队取消（v0.1.0 标签源码四组已全绿，非代码问题）。
+
 ## 2026-12-30 · First public open-source package
 
 - Created a fresh `usb-agent-light` repository around the tested USB driver, Claude Code hooks, multi-session state, quiet hours, and timer logic.
