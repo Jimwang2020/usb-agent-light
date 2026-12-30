@@ -21,3 +21,10 @@ Remaining verification: real hardware on Linux, Windows support, and additional 
 - Follow-up review closed the remaining DND port-preservation, malformed-label, oversized-timestamp, and TTL writer/reader boundary cases. The final reviewer found no remaining important issues.
 - The final suite is 164 tests, all passing on Python 3.13. Source compilation, release hygiene, and temporary-venv packaging checks remain required before the public push.
 - GitHub publication, CI results, and the Release URL are recorded separately after they actually occur.
+
+## 2026-12-30 · GitHub repository created, code push blocked
+
+- Created `https://github.com/Jimwang2020/usb-agent-light` as a public repository and verified `private=false`; the only configured remote is `github`.
+- `git-push-all` could not complete the code push. HTTPS reads, HTTP/1.1 responses, and the `gh` credential helper work, but HTTPS writes fail; SSH is also unavailable. The remote repository remains empty.
+- Stopped retrying after diagnosis. No GitHub Actions run or Release was created, and draft documentation-site pages were withdrawn rather than published against an empty repository.
+- Local commits `d24018a` and `50f9a68` preserve the complete reviewed v0.1.0 source. Existing production lamp control remains unchanged.
