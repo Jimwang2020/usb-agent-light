@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "usb-agent-light"
+dynamic = ["version"]
+description = "A local USB tower-light status indicator for Claude Code and other coding agents"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Jimwang2020" }]
+keywords = ["claude-code", "usb", "serial", "tower-light", "ch340", "agent"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: System :: Hardware",
+]
+
+[project.urls]
+Homepage = "https://github.com/Jimwang2020/usb-agent-light"
+Issues = "https://github.com/Jimwang2020/usb-agent-light/issues"
+
+[project.scripts]
+usb-agent-light = "usb_agent_light.cli:main"
+usb-agent-light-install-hooks = "usb_agent_light.install_hooks:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "usb_agent_light.__version__" }
