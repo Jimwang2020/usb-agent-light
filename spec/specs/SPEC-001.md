@@ -33,14 +33,19 @@ Publish a clean, independently usable open-source project for controlling one ve
 - The four state values are red `0031`, yellow `0022`, green `0013`, and off `0061`.
 - `0060` must not be used as off because the tested lamps echoed it without turning off.
 - Zero or multiple automatic port candidates are errors. An explicit missing port is also an error.
-- A write is successful only after an exact request echo. Retry at most once.
+- An explicit `--port` applies to direct commands, event/state synchronization, and an installed timer. DND-only updates preserve the timer's existing command and port.
+- Only the four public state values may be sent. A write is successful only after an exact request echo with no extra bytes. Retry at most once.
+- Serial reads have a total deadline, an idle deadline, and a 64-byte response bound. Device open/configuration failures are reported as ordinary command errors rather than tracebacks.
+- `test --duration` accepts only finite, positive numbers up to 30 seconds.
 
 ### State
 
 - Priority is red > yellow > green > off.
 - State keys are source plus session. One session cannot clear another session's alert.
 - A tool completion or tool-use failure clears only an alert with the matching tool label. This is name-based, best-effort matching because permission events do not provide a tool-use ID.
-- Default lifetimes: red 7200 seconds, yellow 1800 seconds, green 600 seconds.
+- Default lifetimes: red 7200 seconds, yellow 1800 seconds, green 600 seconds. Non-positive TTL values mean no expiry; a positive TTL whose expiry would exceed the timestamp limit is rejected as a parameter error before writing state.
+- Expiration applies when state is subsequently read or synchronized; it does not promise a physical lamp change at the exact expiry time without another event or timer run.
+- Malformed or structurally invalid state is quarantined with a timestamped `.corrupt-*` suffix and replaced by a clean state. Labels and source/session fields must be strings; timestamps must be finite, non-negative, and no later than 9999-12-31.
 - State writes are locked and atomic; directories are `0700`, state files `0600`.
 - Hardware failures are recorded and do not escape through the hook path.
 
@@ -59,6 +64,7 @@ Publish a clean, independently usable open-source project for controlling one ve
 - `sync` always writes the effective hardware state and is not subject to the failure cooldown.
 - Manual non-off `set` and `test` require `--force` during quiet hours; off is always allowed.
 - The optional macOS timer runs at window start, two minutes later, and window end. It uses neither `KeepAlive` nor `RunAtLoad`.
+- Timer installation restores the prior plist and loaded job if bootstrap fails or times out. Status accepts both source-checkout and installed-module command forms.
 
 ## Acceptance criteria
 

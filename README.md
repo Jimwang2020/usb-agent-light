@@ -96,6 +96,8 @@ Any program that can run a local command can emit events:
 
 Priority is **red > yellow > green > off**. One session cannot clear another session's alert. Default lifetimes are two hours for red, 30 minutes for yellow, and 10 minutes for green.
 
+A lifetime expires the recorded state; it is not a real-time hardware timer. The physical lamp keeps its last output until the next event or `sync` applies the expired state. There is no background expiration daemon.
+
 ## Quiet hours
 
 ```bash

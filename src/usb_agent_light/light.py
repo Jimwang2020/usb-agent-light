@@ -143,17 +143,20 @@ class UsbLight:
         if self.fd is not None:
             return
         self.port = discover_port(self.port_arg)
-        fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError as exc:
+            raise LightError(f"打不开串口 {self.port}：{exc}") from exc
         try:
             self.saved_attrs = termios.tcgetattr(fd)
             self._configure(fd)
-        except Exception:
+        except (OSError, termios.error) as exc:
             os.close(fd)
-            raise
+            raise LightError(f"配置串口 {self.port} 失败：{exc}") from exc
         self.fd = fd
 
     def close(self) -> None:
-        """关闭串口，不自动改变灯态。"""
+        """关闭串口，不自动改变灯态；设备中途拔出也转换成 LightError。"""
         if self.fd is None:
             return
         fd, attrs = self.fd, self.saved_attrs
@@ -162,8 +165,13 @@ class UsbLight:
         try:
             if attrs is not None:
                 termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        except (OSError, termios.error) as exc:
+            raise LightError(f"恢复串口设置失败：{exc}") from exc
         finally:
-            os.close(fd)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     @staticmethod
     def _configure(fd: int) -> None:
@@ -202,32 +210,38 @@ class UsbLight:
         time.sleep(min(0.1, frame_seconds + 0.02))
 
     def _read_response(self, timeout: float | None = None) -> bytes:
+        """Read a bounded response with both idle and non-extendable total deadlines."""
         if self.fd is None:
             raise LightError("串口尚未打开")
-        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
-        data = b""
-        while True:
-            remaining = deadline - time.monotonic()
+        total_timeout = self.timeout if timeout is None else timeout
+        deadline = time.monotonic() + total_timeout
+        data = bytearray()
+        idle_deadline: float | None = None
+        max_response_bytes = 64
+        while len(data) < max_response_bytes:
+            now = time.monotonic()
+            active_deadline = min(deadline, idle_deadline or deadline)
+            remaining = active_deadline - now
             if remaining <= 0:
                 break
             readable, _, _ = select.select([self.fd], [], [], remaining)
             if not readable:
                 break
             try:
-                chunk = os.read(self.fd, 4096)
+                chunk = os.read(self.fd, max_response_bytes - len(data))
             except BlockingIOError:
                 continue
             if not chunk:
                 break
-            data += chunk
-            deadline = time.monotonic() + 0.15
-        return data
+            data.extend(chunk)
+            # 新数据只允许设置较短的空闲截止，绝不能延长总截止时间。
+            idle_deadline = min(deadline, time.monotonic() + 0.15)
+        return bytes(data)
 
     def send_value(self, value: int) -> tuple[bytes, bytes]:
-        """发送一个已验证的命令值，校验 8 字节回显。
-
-        最多重试一次；重复发送相同状态是幂等的。
-        """
+        """发送四种公开灯态之一，并要求设备的 8 字节回显完全一致。"""
+        if not isinstance(value, int) or isinstance(value, bool) or value not in STATE_CODES.values():
+            raise ValueError("只允许发送 red/yellow/green/off 四种公开灯态")
         frame = build_frame(value)
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
@@ -239,9 +253,9 @@ class UsbLight:
                 response = self._read_response()
                 if not response:
                     raise LightProtocolError("串口没有回显")
-                if response[: len(frame)] != frame:
+                if response != frame:
                     raise LightProtocolError(
-                        f"回显与请求不一致：请求 {frame.hex(' ').upper()}，"
+                        f"回显与请求不完全一致：请求 {frame.hex(' ').upper()}，"
                         f"收到 {response.hex(' ').upper()}"
                     )
                 return frame, response

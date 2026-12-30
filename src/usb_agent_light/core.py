@@ -16,6 +16,7 @@ from .state import (
     DEFAULT_TTLS,
     HW_FAIL_COOLDOWN,
     LEVELS,
+    MAX_STATE_TIMESTAMP,
     StateStore,
     aggregate_level,
     prune_expired,
@@ -102,6 +103,10 @@ class AlertService:
     ) -> dict:
         if level not in LEVELS:
             raise ValueError(f"未知灯态：{level}")
+        if ttl is not None and (not isinstance(ttl, int) or isinstance(ttl, bool)):
+            raise ValueError("ttl 必须是整数秒")
+        if ttl is not None and ttl > MAX_STATE_TIMESTAMP:
+            raise ValueError("ttl 过大，到期时间不能超过 9999 年底")
         source = (source or "unknown").strip()[:64]
         session_id = (session_id or "unknown").strip()[:128]
         key = f"{source}:{session_id}"
@@ -129,6 +134,11 @@ class AlertService:
             else:
                 if ttl is None:
                     ttl = DEFAULT_TTLS[level]
+                expires_at = None
+                if ttl > 0:
+                    if now > MAX_STATE_TIMESTAMP - ttl:
+                        raise ValueError("ttl 过大，到期时间不能超过 9999 年底")
+                    expires_at = now + ttl
                 existing = items.get(key)
                 effective_label = label
                 if (
@@ -144,7 +154,7 @@ class AlertService:
                     "label": (effective_label or "")[:120],
                     "revision": int(state["revision"]),
                     "updated_at": now,
-                    "expires_at": now + ttl if ttl and ttl > 0 else None,
+                    "expires_at": expires_at,
                 }
 
             aggregate = aggregate_level(items, now)

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
+from functools import partial
 
 from . import timer as timer_module
 from .config import (
@@ -115,6 +117,14 @@ def _config_path(service: AlertService | None):
 
 def _config_file(service: AlertService | None):
     return _config_path(service) or default_config_path()
+
+
+def _timer_program(port: str | None) -> list[str] | None:
+    """Persist an explicit port in the launchd command when one was supplied."""
+    if port is None:
+        return None
+    program = timer_module.default_program()
+    return [*program[:-1], "--port", port, program[-1]]
 
 
 def _now(service: AlertService | None) -> float:
@@ -253,7 +263,13 @@ def _handle_dnd(args, service: AlertService, runner, timer_directory) -> int:
 
         if timer_installed:
             try:
-                timer_module.install(cfg, runner=runner, directory=timer_directory)
+                timer_module.install(
+                    cfg,
+                    runner=runner,
+                    directory=timer_directory,
+                    program=_timer_program(args.port)
+                    or timer_module.installed_program(timer_directory),
+                )
             except TimerError as exc:
                 print(
                     f"警告：免打扰设置已保存，但定时任务更新失败：{exc}",
@@ -292,7 +308,11 @@ def _handle_timer(args, service: AlertService | None, runner, timer_directory) -
         try:
             if args.timer_command == "install":
                 lines = timer_module.install(
-                    cfg, runner=runner, directory=timer_directory, dry_run=args.dry_run
+                    cfg,
+                    runner=runner,
+                    directory=timer_directory,
+                    program=_timer_program(args.port),
+                    dry_run=args.dry_run,
                 )
             else:
                 lines = timer_module.remove(
@@ -336,7 +356,8 @@ def main(
             return 2
 
     factory = light_factory or UsbLight
-    service = service or AlertService(light_factory=factory)
+    service_factory = partial(factory, args.port) if args.port is not None else factory
+    service = service or AlertService(light_factory=service_factory)
 
     if args.command == "set":
         forced_at_night = False
@@ -365,8 +386,8 @@ def main(
             refused = _refuse_in_dnd(service, "灯语测试")
             if refused:
                 return refused
-        if args.duration <= 0 or args.duration > 30:
-            print("错误：--duration 必须在 0 到 30 秒之间", file=sys.stderr)
+        if not math.isfinite(args.duration) or args.duration <= 0 or args.duration > 30:
+            print("错误：--duration 必须是 0 到 30 秒之间的有限数字", file=sys.stderr)
             return 2
         try:
             with factory(args.port) as light:
@@ -384,13 +405,17 @@ def main(
             return 130
 
     if args.command == "event":
-        result = service.apply_event(
-            source=args.source,
-            session_id=args.session,
-            level=args.level,
-            label=args.label,
-            ttl=args.ttl,
-        )
+        try:
+            result = service.apply_event(
+                source=args.source,
+                session_id=args.session,
+                level=args.level,
+                label=args.label,
+                ttl=args.ttl,
+            )
+        except ValueError as exc:
+            print(f"错误：{exc}", file=sys.stderr)
+            return 2
         print(
             f"已写入：{args.source}:{args.session} → {STATE_LABELS[args.level]}；"
             f"当前聚合 {STATE_LABELS.get(result['aggregate'], result['aggregate'])}"

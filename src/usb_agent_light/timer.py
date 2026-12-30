@@ -47,6 +47,24 @@ def plist_path(directory: Path | str | None = None) -> Path:
     return base / f"{LABEL}.plist"
 
 
+def installed_program(directory: Path | str | None = None) -> list[str] | None:
+    """Read an existing command so a DND-only update can preserve its explicit port."""
+    try:
+        with open(plist_path(directory), "rb") as handle:
+            data = plistlib.load(handle)
+    except Exception:
+        # 与 status 一致：损坏的 plist 只视为没有可保留命令，由安装流程重建。
+        return None
+    if not isinstance(data, dict):
+        return None
+    program = data.get("ProgramArguments")
+    if not isinstance(program, list) or not all(
+        isinstance(part, str) and part for part in program
+    ):
+        return None
+    return list(program)
+
+
 def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
@@ -219,13 +237,21 @@ def install(
 
     if _is_loaded(runner, uid):
         _bootout(runner, uid)
-    result = _run(runner, [LAUNCHCTL, "bootstrap", domain, str(path)])
+    launch_error = None
+    try:
+        result = _run(runner, [LAUNCHCTL, "bootstrap", domain, str(path)])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        result = None
+        launch_error = exc
     if _returncode(result) != 0:
-        detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
-        detail = detail or "未知原因"
+        if launch_error is not None:
+            detail = f"{type(launch_error).__name__}: {launch_error}"
+        else:
+            detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
+            detail = detail or "未知原因"
         restored = False
-        if previous is not None and previous != payload:
-            # 尽力把原来的定时任务装回去，别让一次失败的更新留下空档。
+        if previous is not None:
+            # 即使配置内容没变，旧任务也已被 bootout，仍须重新 bootstrap 恢复。
             try:
                 _write_bytes(path, previous)
                 restored = (
@@ -234,7 +260,7 @@ def install(
                     )
                     == 0
                 )
-            except OSError:
+            except (OSError, subprocess.TimeoutExpired):
                 restored = False
         elif previous is None:
             # 首次安装就失败：删掉刚写的 plist，不留半装状态。
@@ -246,7 +272,7 @@ def install(
         raise TimerError(
             f"launchd 加载失败：{detail}。{note}；"
             f"也可手动执行 launchctl bootstrap {domain} {path}"
-        )
+        ) from launch_error
     lines.append(f"已加载到 launchd（{domain}），到点自动运行 usb-agent-light sync。")
     return lines
 
@@ -368,16 +394,23 @@ def status(
                     problems.append("触发时间与当前免打扰时段不一致")
             program = data.get("ProgramArguments")
             info["program"] = program if isinstance(program, list) else None
-            if (
-                not isinstance(program, list)
-                or len(program) < 2
-                or not all(isinstance(p, str) and p for p in program[:2])
+            if not isinstance(program, list) or not all(
+                isinstance(p, str) and p for p in program
             ):
                 problems.append("执行命令不完整")
             else:
-                if not (os.path.isfile(program[0]) and os.access(program[0], os.X_OK)):
+                if not (program and os.path.isfile(program[0]) and os.access(program[0], os.X_OK)):
                     problems.append("定时任务用的 Python 不存在或不可执行")
-                if not os.path.isfile(program[1]):
+                if len(program) >= 2 and program[1] == "-m":
+                    if (
+                        len(program) < 4
+                        or program[2] != "usb_agent_light.cli"
+                        or program[-1] != "sync"
+                    ):
+                        problems.append("定时任务的模块执行命令不完整")
+                elif len(program) < 3 or program[-1] != "sync":
+                    problems.append("定时任务执行命令缺少 sync")
+                elif not os.path.isfile(program[1]):
                     problems.append("定时任务指向的启动器不存在")
             log_path = data.get("StandardOutPath")
             info["log_path"] = log_path

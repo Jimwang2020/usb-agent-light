@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import math
 import os
 import tempfile
 import time
@@ -16,6 +17,8 @@ PRIORITY = {"off": 0, "green": 1, "yellow": 2, "red": 3}
 DEFAULT_TTLS = {"red": 7200, "yellow": 1800, "green": 600}
 # 硬件写入失败后的冷却秒数：期间 hook 不再重复尝试同一目标灯态，交给 sync 补跑。
 HW_FAIL_COOLDOWN = 30
+# 状态里的 Unix 时间戳限定到 9999 年底，避免超大 JSON 整数在下游转 float 时溢出。
+MAX_STATE_TIMESTAMP = 253402300799
 
 
 class StateError(RuntimeError):
@@ -41,6 +44,65 @@ def empty_state() -> dict:
         # 最近一次失败的硬件写入 {"level": ..., "at": ...}，用于失败冷却。
         "hw_fail": None,
     }
+
+
+def _valid_timestamp_or_none(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
+    return 0 <= value <= MAX_STATE_TIMESTAMP
+
+
+def _valid_level(value: object) -> bool:
+    return isinstance(value, str) and value in PRIORITY
+
+
+def _valid_state(raw: object) -> bool:
+    """Reject structurally corrupt JSON before any caller touches nested fields."""
+    if not isinstance(raw, dict) or raw.get("version") != STATE_VERSION:
+        return False
+    items = raw.get("items", {})
+    if not isinstance(items, dict):
+        return False
+    for item in items.values():
+        if not isinstance(item, dict) or not _valid_level(item.get("level", "off")):
+            return False
+        if any(
+            not isinstance(item.get(field, ""), str)
+            for field in ("label", "source", "session_id")
+        ):
+            return False
+        if not _valid_timestamp_or_none(item.get("expires_at")):
+            return False
+    revision = raw.get("revision", 0)
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+        return False
+    applied = raw.get("applied", {"level": "off", "at": None})
+    if not isinstance(applied, dict) or not _valid_level(applied.get("level", "off")):
+        return False
+    if not _valid_timestamp_or_none(applied.get("at")):
+        return False
+    last_error = raw.get("last_error")
+    if last_error is not None and (
+        not isinstance(last_error, dict)
+        or not _valid_timestamp_or_none(last_error.get("at"))
+        or not isinstance(last_error.get("message", ""), str)
+    ):
+        return False
+    if not _valid_timestamp_or_none(raw.get("dnd_off_at")):
+        return False
+    hw_fail = raw.get("hw_fail")
+    if hw_fail is not None and (
+        not isinstance(hw_fail, dict)
+        or not _valid_level(hw_fail.get("level"))
+        or not _valid_timestamp_or_none(hw_fail.get("at"))
+        or hw_fail.get("at") is None
+    ):
+        return False
+    return True
 
 
 def aggregate_level(items: dict, now: float | None = None) -> str:
@@ -120,21 +182,25 @@ class StateStore:
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
+    def _quarantine_locked(self) -> None:
+        backup = self.state_path.with_suffix(
+            f".corrupt-{time.strftime('%Y%m%d-%H%M%S')}"
+        )
+        try:
+            self.state_path.replace(backup)
+        except OSError:
+            pass
+
     def load_locked(self) -> dict:
         if not self.state_path.exists():
             return empty_state()
         try:
             raw = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            backup = self.state_path.with_suffix(
-                f".corrupt-{time.strftime('%Y%m%d-%H%M%S')}"
-            )
-            try:
-                self.state_path.replace(backup)
-            except OSError:
-                pass
+        except (OSError, json.JSONDecodeError, RecursionError):
+            self._quarantine_locked()
             return empty_state()
-        if not isinstance(raw, dict) or raw.get("version") != STATE_VERSION:
+        if not _valid_state(raw):
+            self._quarantine_locked()
             return empty_state()
         base = empty_state()
         base.update(raw)
