@@ -28,3 +28,9 @@ Remaining verification: real hardware on Linux, Windows support, and additional 
 - `git-push-all` could not complete the code push. HTTPS reads, HTTP/1.1 responses, and the `gh` credential helper work, but HTTPS writes fail; SSH is also unavailable. The remote repository remains empty.
 - Stopped retrying after diagnosis. No GitHub Actions run or Release was created, and draft documentation-site pages were withdrawn rather than published against an empty repository.
 - Local commits `d24018a` and `50f9a68` preserve the complete reviewed v0.1.0 source. Existing production lamp control remains unchanged.
+
+## 2026-12-30 · Public repository and v0.1.0 release completed
+
+- The first push failure was traced to the GitHub OAuth token lacking `workflow` scope, not a code defect. After Jim approved and completed the scope addition, `git-push-all` succeeded (1 success, 0 skipped).
+- All four GitHub Actions jobs passed on macOS and Ubuntu with Python 3.10 and 3.13 (run `52730734449`).
+- Published GitHub Release `v0.1.0`: https://github.com/Jimwang2020/usb-agent-light/releases/tag/v0.1.0 . The remote repository is Public and contains the reviewed source.
